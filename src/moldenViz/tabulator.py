@@ -385,7 +385,7 @@ class Tabulator:
         self.set_grid(grid)
         self._grid_type = grid_type
         self._grid_dimensions = (len(axes[0]), len(axes[1]), len(axes[2]))
-        self._grid_axes = axes
+        self._grid_axes = tuple(axis.copy() for axis in axes)
 
     def _set_grid(
         self,

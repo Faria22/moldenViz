@@ -676,6 +676,25 @@ def test_export_cube_creates_file(tmp_path: Path) -> None:
     assert int(header_tokens[0]) == len(tab._parser.atoms)  # ruff:ignore[private-member-access]
 
 
+def test_cube_preserves_grid_after_input_axes_change(tmp_path: Path) -> None:
+    """Changing input axes must preserve the Cube origin, spacing and orbital values."""
+    tab = Tabulator(filename=str(MOLDEN_PATH))
+    axes = np.array([[0.0, 1.0], [-1.0, 1.0], [1.0, 4.0]])
+    original_axes = axes.copy()
+    tab.cartesian_grid(*axes)
+    before = tmp_path / 'before.cube'
+    tab.export(before, mo_index=0)
+
+    axes *= 2
+    axes += 10
+
+    assert tab.grid_axes is not None
+    np.testing.assert_array_equal(tab.grid_axes, original_axes)
+    after = tmp_path / 'after.cube'
+    tab.export(after, mo_index=0)
+    assert after.read_bytes() == before.read_bytes()
+
+
 def test_export_cube_requires_cartesian_grid(tmp_path: Path) -> None:
     """Cube export should fail when the grid is spherical."""
     tab = Tabulator(filename=str(MOLDEN_PATH))
