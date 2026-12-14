@@ -43,7 +43,7 @@ class MolecularOrbital:
     sym: str
     energy: float
     spin: str
-    occ: int
+    occ: float
 
 
 class GaussianPrimitive:

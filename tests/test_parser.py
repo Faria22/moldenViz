@@ -99,6 +99,58 @@ def test_mo_order_can_preserve_file_order() -> None:
     assert [mo.energy for mo in energy_ordered.mos] == sorted(file_energies)
 
 
+def test_fractional_mo_occupations_stay_with_sorted_orbitals() -> None:
+    """Energy sorting must keep fractional occupations and coefficients together."""
+    content = """[Molden Format]
+[5D]
+[Atoms] AU
+H 1 1 0.0 0.0 0.0
+[GTO]
+1 0
+s 1 1.0
+1.0 1.0
+
+[MO]
+Sym= A
+Ene= 0.3
+Spin= Alpha
+Occup= 0.875
+1 0.3
+Sym= B
+Ene= -0.4
+Spin= Alpha
+Occup= 1.943992
+1 0.4
+Sym= C
+Ene= -0.1
+Spin= Alpha
+Occup= 0
+1 0.1
+Sym= D
+Ene= 0.2
+Spin= Alpha
+Occup= 1
+1 0.2
+Sym= E
+Ene= -0.5
+Spin= Alpha
+Occup= 2
+1 0.5
+"""
+    file_ordered = Parser(content=content, mo_order='file')
+    sorted_by_energy = Parser(content=content)
+
+    assert [orbital.occ for orbital in file_ordered.mos] == [0.875, 1.943992, 0, 1, 2]
+    assert [(orbital.sym, orbital.occ) for orbital in sorted_by_energy.mos] == [
+        ('E', 2),
+        ('B', 1.943992),
+        ('C', 0),
+        ('D', 1),
+        ('A', 0.875),
+    ]
+    np.testing.assert_array_equal(sorted_by_energy.mo_coeffs[:, 0], [0.5, 0.4, 0.1, 0.2, 0.3])
+
+
 def test_invalid_mo_order_is_rejected() -> None:
     """Only the documented molecular-orbital order values are accepted."""
     with pytest.raises(ValueError, match='mo_order'):

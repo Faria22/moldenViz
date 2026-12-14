@@ -317,7 +317,7 @@ class Parser:
             _, spin = next(lines).split()
 
             occ_line = next(lines)
-            occ = int(float(occ_line.split()[1]))
+            occ = float(occ_line.split()[1])
 
             coeffs = []
             for _ in range(num_total_gtos):
