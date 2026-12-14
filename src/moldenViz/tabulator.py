@@ -672,7 +672,7 @@ class Tabulator:
 
     def tabulate_mos(
         self,
-        mo_inds: int | _MOIndices | None = None,
+        mo_inds: int | np.integer | _MOIndices | None = None,
         *,
         gtos: NDArray[np.floating] | None = None,
     ) -> NDArray[np.floating]:
@@ -681,7 +681,8 @@ class Tabulator:
         Parameters
         ----------
         mo_inds : int, array-like, or None, optional
-            Indices of the MOs to tabulate. If None, all MOs are tabulated.
+            An integer or a nonempty one-dimensional sequence of integer indices.
+            Order and repeated indices are preserved. If None, all MOs are tabulated.
         gtos : NDArray[np.floating] or None, optional
             Explicit GTO values to contract instead of the current grid cache.
             This does not modify the current grid or cached GTOs.
@@ -689,10 +690,8 @@ class Tabulator:
         Returns
         -------
         NDArray[np.floating]
-            Array containing the tabulated MOs data.
-
-            If an integer is provided, it will tabulate only that MO.
-            If an array-like is provided, it will tabulate the MOs at those indices.
+            Shape ``(n_points,)`` for a scalar index and ``(n_points, n_orbitals)``
+            for a sequence (including a singleton) or None.
 
         Raises
         ------
@@ -713,31 +712,24 @@ class Tabulator:
         if resolved_gtos.ndim != _GTO_DIMENSIONS or resolved_gtos.shape[1] != expected_coeffs:
             raise ValueError(f'GTO data must have shape (n_points, {expected_coeffs}).')
 
-        if mo_inds is None:
-            mo_inds = list(range(len(self._parser.mos)))
-
-        num_requested = 1 if isinstance(mo_inds, int) else len(mo_inds)
-        logger.info('Tabulating %d molecular orbital(s).', num_requested)
-
-        if isinstance(mo_inds, range):
-            mo_inds = list(mo_inds)
-
-        if not isinstance(mo_inds, int) and not mo_inds:
-            raise ValueError('Provided mo_inds is empty. Please provide valid indices.')
-
-        if isinstance(mo_inds, int):
-            if mo_inds < 0 or mo_inds >= len(self._parser.mos):
+        num_mos = len(self._parser.mos)
+        if isinstance(mo_inds, (int, np.integer)):
+            if isinstance(mo_inds, bool) or mo_inds < 0 or mo_inds >= num_mos:
                 raise ValueError('Provided mo_index is invalid. Please provide valid index.')
-        elif any(mo_ind < 0 or mo_ind >= len(self._parser.mos) for mo_ind in mo_inds):
+            logger.info('Tabulating 1 molecular orbital.')
+            return resolved_gtos @ self._parser.mo_coeffs[mo_inds]
+
+        indices = np.arange(num_mos) if mo_inds is None else np.asarray(mo_inds)
+        if indices.size == 0:
+            raise ValueError('Provided mo_inds is empty. Please provide valid indices.')
+        if indices.ndim != 1 or not np.issubdtype(indices.dtype, np.integer):
+            raise ValueError('Provided mo_inds must be a 1D integer sequence. Please provide valid indices.')
+        if np.any(indices < 0) or np.any(indices >= num_mos):
             raise ValueError('Provided mo_inds contains invalid indices. Please provide valid indices.')
 
-        if isinstance(mo_inds, int):
-            mo_data = resolved_gtos @ self._parser.mo_coeffs[mo_inds]
-        else:
-            mo_coeffs = self._parser.mo_coeffs[mo_inds]
-            mo_data = resolved_gtos @ mo_coeffs.T
-            logger.debug('MO data shape: %s', mo_data.shape)
-
+        logger.info('Tabulating %d molecular orbital(s).', indices.size)
+        mo_data = resolved_gtos @ self._parser.mo_coeffs[indices].T
+        logger.debug('MO data shape: %s', mo_data.shape)
         return mo_data
 
     def export(self, path: str | Path, *, mo_index: int | None = None) -> None:
