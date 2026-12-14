@@ -592,8 +592,8 @@ def test_cartesian_gto_tabulation_matches_spherical_implementation(
     np.testing.assert_allclose(actual, expected, rtol=1e-10, atol=2e-8)
 
 
-@pytest.mark.parametrize('mo_inds', [None, 0, [0], [0, 1, 2], [0, 1, 2, 3, 4], range(1, 10)])
-def test_tabulate_mos(mo_inds: int | list[int] | range | None) -> None:
+@pytest.mark.parametrize('mo_inds', [None, 0, np.int64(0), [0], [0, 1, 2], [0, 1, 2, 3, 4], range(1, 10)])
+def test_tabulate_mos(mo_inds: int | np.integer | list[int] | range | None) -> None:
     """Test that tabulate_mos returns an array of the correct shape."""
     tab = Tabulator(filename=str(MOLDEN_PATH))
     tab.cartesian_grid(np.linspace(-1, 1, 5), np.linspace(-1, 1, 5), np.linspace(-1, 1, 5))
@@ -603,10 +603,27 @@ def test_tabulate_mos(mo_inds: int | list[int] | range | None) -> None:
 
     if mo_inds is None:
         assert mo_data.shape == (125, 177)
-    elif isinstance(mo_inds, int):
+    elif isinstance(mo_inds, (int, np.integer)):
         assert mo_data.shape == (125,)
     else:
         assert mo_data.shape == (125, len(mo_inds))
+
+
+@pytest.mark.parametrize(
+    'mo_inds',
+    [[0], (0,), range(1), np.array([0]), [2, 0, 2], (2, 0, 2), range(2, -1, -1), np.array([2, 0, 2], dtype=np.uint32)],
+)
+def test_tabulate_mos_sequence_columns(mo_inds: list[int] | tuple[int, ...] | range | np.ndarray) -> None:
+    """Each requested index should contribute one column in the given order."""
+    tab = Tabulator(filename=str(MOLDEN_PATH))
+    axis = np.linspace(-1, 1, 2)
+    tab.cartesian_grid(axis, axis, axis)
+
+    actual = tab.tabulate_mos(mo_inds)
+    expected = np.column_stack([tab.tabulate_mos(int(index)) for index in mo_inds])
+
+    assert actual.shape == (8, len(mo_inds))
+    np.testing.assert_allclose(actual, expected, atol=1e-12)
 
 
 def test_tabulate_mos_with_explicit_gtos_does_not_replace_cache() -> None:
@@ -648,8 +665,28 @@ def test_tabulate_mos_matches_sum_reduction(mo_inds: int | list[int] | None) -> 
     np.testing.assert_allclose(mo_data, expected, rtol=1e-12, atol=1e-12)
 
 
-@pytest.mark.parametrize('mo_inds', [-1, range(0), range(-1, 1), [0, -1], [1, 2, 3, -1], [0, 178]])
-def test_invalid_mo_inds(mo_inds: int | list[int] | range | None) -> None:
+@pytest.mark.parametrize(
+    'mo_inds',
+    [
+        -1,
+        [],
+        (),
+        range(0),
+        np.array([], dtype=int),
+        range(-1, 1),
+        [0, -1],
+        [1, 2, 3, -1],
+        [0, 178],
+        (0, 177),
+        np.array([-1]),
+        np.array([177]),
+        np.array([[0]]),
+        np.array(0),
+        np.array([0.5]),
+        np.array([True]),
+    ],
+)
+def test_invalid_mo_inds(mo_inds: int | list[int] | tuple[int, ...] | range | np.ndarray) -> None:
     """Test that tabulate_mos raises ValueError for invalid mo_inds."""
     tab = Tabulator(filename=str(MOLDEN_PATH))
     tab.cartesian_grid(np.linspace(-1, 1, 5), np.linspace(-1, 1, 5), np.linspace(-1, 1, 5))
