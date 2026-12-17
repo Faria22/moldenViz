@@ -1,6 +1,7 @@
 """Read and parse a molden file."""
 
 import logging
+from collections.abc import Iterator
 from os import PathLike
 from pathlib import Path
 from typing import Literal
@@ -25,6 +26,43 @@ def _validate_molden_input(filename: str | PathLike[str] | None, content: str | 
         raise TypeError('content must be a string.')
     if (filename is None) == (content is None):
         raise ValueError('Exactly one of filename or content must be provided.')
+
+
+def _parse_mo_coefficients(lines: Iterator[str], size: int, mo_number: int) -> NDArray[np.float64]:
+    """Collect one orbital's coefficients in Molden basis-function order.
+
+    Parameters
+    ----------
+    lines : Iterator[str]
+        Input positioned at the first coefficient row.
+    size : int
+        Number of basis functions.
+    mo_number : int
+        One-based orbital number in file order.
+
+    Returns
+    -------
+    NDArray[np.float64]
+        Coefficients indexed by basis function before harmonic permutation.
+
+    Raises
+    ------
+    ValueError
+        If an index is repeated, outside the basis, or not an integer.
+    """
+    coeffs = [''] * size
+    for _ in range(size):
+        index_text, coeff = next(lines).split()
+        try:
+            index = int(index_text)
+        except ValueError as exc:
+            raise ValueError(f'Invalid basis-function index {index_text!r} in MO {mo_number}.') from exc
+        if not 1 <= index <= size:
+            raise ValueError(f'Basis-function index {index} in MO {mo_number} is outside 1..{size}.')
+        if coeffs[index - 1]:
+            raise ValueError(f'Duplicate basis-function index {index} in MO {mo_number}.')
+        coeffs[index - 1] = coeff
+    return np.array(coeffs, dtype=float)
 
 
 class Parser:
@@ -67,7 +105,8 @@ class Parser:
         not a string.
     ValueError
         If exactly one input is not provided, or if ``mo_order`` is not
-        ``'energy'`` or ``'file'``.
+        ``'energy'`` or ``'file'``, or if an MO contains duplicate or invalid
+        one-based basis-function indices.
     """
 
     def __init__(
@@ -319,13 +358,8 @@ class Parser:
             occ_line = next(lines)
             occ = int(float(occ_line.split()[1]))
 
-            coeffs = []
-            for _ in range(num_total_gtos):
-                _, coeff = next(lines).split()
-                coeffs.append(coeff)
-
-            # Store coefficients in shared array
-            mo_coeffs[mo_ind] = np.array(coeffs, dtype=float)[order]
+            coeffs = _parse_mo_coefficients(lines, num_total_gtos, mo_ind + 1)
+            mo_coeffs[mo_ind] = coeffs[order]
 
             mo = MolecularOrbital(
                 sym=sym,

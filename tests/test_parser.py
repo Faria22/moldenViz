@@ -72,6 +72,57 @@ def test_basis_and_mo_dimensions(parser_obj: Parser) -> None:
     assert parser_obj.mo_coeffs.shape == (num_mos, num_gtos)
 
 
+@pytest.fixture
+def reordered_mo() -> str:
+    """One p shell with coefficient rows in z, x, y order.
+
+    Returns
+    -------
+    str
+        Molden content with distinct coefficients for all three functions.
+    """
+    return """[Molden Format]
+[Atoms] AU
+H 1 1 0.0 0.0 0.0
+[GTO]
+1 0
+p 1 1.0
+1.0 1.0
+
+[5D]
+[MO]
+Sym= A
+Ene= -0.5
+Spin= Alpha
+Occup= 1
+3 0.3
+1 0.1
+2 0.2
+"""
+
+
+def test_mo_indices_precede_harmonic_permutation(reordered_mo: str) -> None:
+    """The internal p-shell order is y, z, x regardless of row order."""
+    parser = Parser(content=reordered_mo)
+    np.testing.assert_array_equal(parser.mo_coeffs, [[0.2, 0.3, 0.1]])
+
+
+@pytest.mark.parametrize(
+    ('index', 'message'),
+    [
+        ('1', 'Duplicate basis-function index 1 in MO 1'),
+        ('0', 'Basis-function index 0 in MO 1 is outside'),
+        ('-1', 'Basis-function index -1 in MO 1 is outside'),
+        ('4', 'Basis-function index 4 in MO 1 is outside'),
+        ('1.5', 'Invalid basis-function index'),
+    ],
+)
+def test_invalid_mo_coefficient_index(reordered_mo: str, index: str, message: str) -> None:
+    """Reject repeated, out-of-range and noninteger basis-function indices."""
+    with pytest.raises(ValueError, match=message):
+        Parser(content=reordered_mo.replace('2 0.2', f'{index} 0.2'))
+
+
 def test_mo_energies_are_sorted(parser_obj: Parser) -> None:
     """Molecular orbital energies must be sorted in ascending order."""
     energies = np.asarray([mo.energy for mo in parser_obj.mos])
