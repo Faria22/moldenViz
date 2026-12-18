@@ -18,6 +18,7 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QCheckBox, QWidget
 
 import moldenViz.qt.viewer as qt_module
+from moldenViz.models import MolecularOrbital
 from moldenViz.plotter import Plotter
 from moldenViz.qt import OrbitalViewer
 from moldenViz.testing import NullInteractor, without_rendering
@@ -179,6 +180,23 @@ def test_orbital_columns_fit_their_contents_with_padding() -> None:
     table = viewer.controls.orbital_table
 
     assert all(table.columnWidth(column) > table.sizeHintForColumn(column) for column in range(table.columnCount()))
+    viewer.close()
+
+
+def test_orbital_table_displays_fractional_and_whole_occupations() -> None:
+    viewer = OrbitalViewer()
+    occupancies = [0.875, 1.25, 0.0, 1.0, 2.0]
+    viewer.controls.set_molecular_orbitals(
+        [MolecularOrbital(sym='A', energy=0.0, spin='Alpha', occ=occ) for occ in occupancies],
+    )
+    table = viewer.controls.orbital_table
+
+    expected = ['0.875', '1.25', '0', '1', '2']
+    assert table.rowCount() == len(expected)
+    for row, label in enumerate(expected):
+        item = table.item(row, 3)
+        assert item is not None
+        assert item.text() == label
     viewer.close()
 
 
