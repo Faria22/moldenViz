@@ -108,6 +108,33 @@ def test_mo_indices_precede_harmonic_permutation(reordered_mo: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ('original', 'replacement', 'message'),
+    [
+        ('p 1 1.0', 'p 2 1.0', r'\[GTO\].*atom 1'),
+        ('2 0.2\n', '', r'\[MO\].*orbital 1'),
+        ('2 0.2\n', 'Sym= B\n', r'\[MO\].*orbital 1'),
+        ('Ene= -0.5\n', '[Other]\n', r'\[MO\].*orbital 1'),
+        ('Occup= 1\n3 0.3\n1 0.1\n2 0.2\n', '', r'\[MO\].*orbital 1'),
+    ],
+)
+def test_truncated_orbital_data(
+    reordered_mo: str,
+    original: str,
+    replacement: str,
+    message: str,
+) -> None:
+    """Identify the missing orbital data and allow molecule-only loading."""
+    content = reordered_mo.replace(original, replacement)
+    with pytest.raises(ValueError, match=message):
+        Parser(content=content)
+
+    molecule = Parser(content=content, only_molecule=True)
+    assert [atom.label for atom in molecule.atoms] == ['H']
+    assert molecule.shells == []
+    assert molecule.mos == []
+
+
+@pytest.mark.parametrize(
     ('index', 'message'),
     [
         ('1', 'Duplicate basis-function index 1 in MO 1'),
