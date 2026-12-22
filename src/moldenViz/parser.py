@@ -48,11 +48,15 @@ def _parse_mo_coefficients(lines: Iterator[str], size: int, mo_number: int) -> N
     Raises
     ------
     ValueError
-        If an index is repeated, outside the basis, or not an integer.
+        If a coefficient row is missing, or if an index is repeated, outside
+        the basis, or not an integer.
     """
     coeffs = [''] * size
     for _ in range(size):
-        index_text, coeff = next(lines).split()
+        line = next(lines, '')
+        if not line or line.startswith(('Sym=', '[')):
+            raise ValueError(f'Truncated [MO] coefficients for orbital {mo_number}.')
+        index_text, coeff = line.split()
         try:
             index = int(index_text)
         except ValueError as exc:
@@ -106,7 +110,7 @@ class Parser:
     ValueError
         If exactly one input is not provided, or if ``mo_order`` is not
         ``'energy'`` or ``'file'``, or if an MO contains duplicate or invalid
-        one-based basis-function indices.
+        one-based basis-function indices, or if required orbital rows are missing.
     """
 
     def __init__(
@@ -288,13 +292,16 @@ class Parser:
         lines = iter(self._molden_lines[self._gto_ind + 1 : self._mo_ind])
 
         shells = []
-        for atom in self.atoms:
+        for atom_number, atom in enumerate(self.atoms, start=1):
             logger.debug('Parsing GTOs for atom: %s', atom.label)
-            _ = next(lines)  # Skip atom index
+            if next(lines, None) is None:  # Skip atom index
+                raise ValueError(f'Missing [GTO] block for atom {atom_number} ({atom.label}).')
 
             # Read shells until a blank line
             while True:
-                line = next(lines)
+                line = next(lines, None)
+                if line is None:
+                    raise ValueError(f'Truncated [GTO] block for atom {atom_number} ({atom.label}).')
                 if not line:
                     break
 
@@ -304,7 +311,12 @@ class Parser:
 
                 gtos = []
                 for _ in range(int(num_gtos)):
-                    exp, coeff = next(lines).split()
+                    primitive_line = next(lines, '')
+                    if not primitive_line or primitive_line.startswith('['):
+                        raise ValueError(
+                            f'Truncated [GTO] primitives for atom {atom_number} ({atom.label}), {shell_label} shell.',
+                        )
+                    exp, coeff = primitive_line.split()
                     gtos.append(GaussianPrimitive(float(exp), float(coeff)))
 
                 shell = Shell(shell_labels.index(shell_label), gtos)
@@ -339,15 +351,21 @@ class Parser:
 
         order = self._gto_order()
 
-        lines = self._molden_lines[self._mo_ind + 1 :]
-        total_num_mos = sum('Sym=' in line for line in lines)
-
-        lines = iter(lines)
+        mo_lines = self._molden_lines[self._mo_ind + 1 :]
+        total_num_mos = sum('Sym=' in line for line in mo_lines)
+        header_size = 4
+        orbital_size = header_size + num_total_gtos
+        lines = iter(mo_lines)
 
         mos = []
         mo_coeffs = np.empty((total_num_mos, num_total_gtos), dtype=float)
 
         for mo_ind in range(total_num_mos):
+            header_start = mo_ind * orbital_size
+            header = mo_lines[header_start : header_start + header_size]
+            if len(header) < header_size or any(not line or line.startswith(('Sym=', '[')) for line in header[1:]):
+                raise ValueError(f'Truncated [MO] header for orbital {mo_ind + 1}.')
+
             _, sym = next(lines).split()
 
             energy_line = next(lines)
