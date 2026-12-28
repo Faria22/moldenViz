@@ -238,7 +238,7 @@ class Config:
         default_config = self._load_default_config()
         custom_config = self._load_custom_config()
 
-        atoms_custom_config = custom_config.pop('Atom', {})
+        self._atom_overrides = custom_config.pop('Atom', {})
 
         # Validate and merge configuration using pydantic
         merged_config_dict = self._recursive_merge(default_config, custom_config)
@@ -259,7 +259,7 @@ class Config:
         # Convert to SimpleNamespace for backward compatibility
         self.config = self._dict_to_namedspace(self._pydantic_config.model_dump())
 
-        self.atom_types = self._load_atom_types(atoms_custom_config)
+        self.atom_types = self._load_atom_types(self._atom_overrides)
 
     @staticmethod
     def _dict_to_namedspace(d: dict) -> SimpleNamespace:
@@ -494,6 +494,9 @@ class Config:
                 },
             },
         }
+
+        if self._atom_overrides:
+            config_dict['Atom'] = self._atom_overrides
 
         # Add custom_colors if set
         if self.config.mo.custom_colors is not None:

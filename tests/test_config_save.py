@@ -33,6 +33,29 @@ def test_save_current_config_creates_file(tmp_path: Path, monkeypatch: pytest.Mo
 
     # Verify the file was created
     assert test_config_path.exists()
+    assert 'Atom' not in toml.loads(test_config_path.read_text())
+
+
+def test_save_preserves_partial_atom_overrides(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep explicit atom properties while saving an unrelated appearance change."""
+    path = tmp_path / 'config.toml'
+    monkeypatch.setattr(config_module, 'CUSTOM_CONFIG_PATH', path)
+    defaults = config_module.Config().atom_types
+    overrides = {'6': {'color': '123456'}, '8': {'radius': 0.75}}
+    path.write_text(toml.dumps({'Atom': overrides}))
+
+    config = config_module.Config()
+    config.config.background_color = BACKGROUND_COLOR
+    config._save_current_config()
+
+    assert toml.loads(path.read_text())['Atom'] == overrides
+    reloaded = config_module.Config()
+    assert reloaded.config.background_color == BACKGROUND_COLOR
+    assert reloaded.atom_types[6].color == overrides['6']['color']
+    assert reloaded.atom_types[6].radius == defaults[6].radius
+    assert reloaded.atom_types[8].radius == overrides['8']['radius']
+    assert reloaded.atom_types[8].color == defaults[8].color
+    assert reloaded.atom_types[1] == defaults[1]
 
 
 def test_save_current_config_preserves_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
