@@ -356,7 +356,7 @@ class Parser:
             _, spin = next(lines).split()
 
             occ_line = next(lines)
-            occ = int(float(occ_line.split()[1]))
+            occ = float(occ_line.split()[1])
 
             coeffs = _parse_mo_coefficients(lines, num_total_gtos, mo_ind + 1)
             mo_coeffs[mo_ind] = coeffs[order]
