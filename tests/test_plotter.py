@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from queue import Queue
 from typing import TYPE_CHECKING, cast
 from unittest.mock import Mock
 
@@ -23,7 +24,7 @@ from moldenViz.qt import OrbitalViewer
 from moldenViz.testing import NullInteractor, without_rendering
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
 MOLDEN_PATH = Path(__file__).parent / 'sample_molden.inp'
 
@@ -471,7 +472,7 @@ def test_dashboard_grid_convenience_methods(monkeypatch: pytest.MonkeyPatch) -> 
     viewer.close()
 
 
-def test_adaptive_grid_builds_one_reusable_fine_gto_cache() -> None:
+def test_adaptive_grid_builds_one_reusable_fine_gto_cache(tmp_path: Path) -> None:
     viewer = OrbitalViewer(
         filename=MOLDEN_PATH,
         config={
@@ -488,6 +489,11 @@ def test_adaptive_grid_builds_one_reusable_fine_gto_cache() -> None:
     )
 
     viewer.wait_for_gtos(timeout=5)
+    assert not viewer.gtos_ready
+    assert viewer.controls.data_export_button.isEnabled()
+    destination = tmp_path / 'coarse.vtk'
+    viewer.export_data(destination, file_format='vtk', scope='all')
+    assert pytest.importorskip('pyvista').read(destination).dimensions == (5, 5, 5)
     coarse_gtos = viewer.tabulator.gtos.copy()
     viewer.wait_for_adaptive_grid(timeout=10)
 
@@ -578,6 +584,42 @@ def test_exports_use_explicit_paths(tmp_path: Path) -> None:
     viewer.tabulator.export.assert_called_once_with(tmp_path / 'orbital.vtk', mo_index=0)
     assert viewer.interactor.saved_screenshot == (tmp_path / 'scene.png', True)
     viewer.close()
+
+
+@pytest.mark.parametrize('fail', [False, True])
+def test_export_waits_for_grid_completion(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, fail: bool) -> None:
+    pv = pytest.importorskip('pyvista')
+    callbacks: Queue[Callable[[], None]] = Queue()
+    monkeypatch.setattr(qt_module._CompletionDispatcher, 'dispatch', Mock(side_effect=callbacks.put))  # ruff:ignore[private-member-access]
+    show_error = Mock()
+    monkeypatch.setattr(Plotter, '_show_error', show_error)
+    tabulator = qt_module.Tabulator(filename=MOLDEN_PATH)
+    axis = np.linspace(-1, 1, 2)
+    tabulator.cartesian_grid(axis, axis, axis)
+    window = Plotter(tabulator=tabulator)
+    viewer = window.viewer
+    action = next(a for a in window.findChildren(QAction) if a.text() == 'Orbital data…')
+    if fail:
+        monkeypatch.setattr(tabulator, 'compute_gtos', Mock(side_effect=RuntimeError('grid failed')))
+    axis = np.linspace(-1, 1, 5)
+    viewer.update_grid((axis, axis, axis), qt_module.GridType.CARTESIAN)
+    complete = callbacks.get(timeout=5)
+
+    destination = tmp_path / 'orbitals.vtk'
+    assert not action.isEnabled()
+    assert not viewer.controls.data_export_button.isEnabled()
+    assert viewer.controls.image_export_button.isEnabled()
+    with pytest.raises(RuntimeError, match='structured grid'):
+        viewer.export_data(destination, file_format='vtk', scope='all')
+    assert not destination.exists()
+
+    complete()
+    assert show_error.called == fail
+    assert action.isEnabled()
+    assert viewer.controls.data_export_button.isEnabled()
+    viewer.export_data(destination, file_format='vtk', scope='all')
+    assert pv.read(destination).dimensions == ((2, 2, 2) if fail else (5, 5, 5))
+    window.close()
 
 
 def test_cube_export_rejects_all_orbitals(tmp_path: Path) -> None:

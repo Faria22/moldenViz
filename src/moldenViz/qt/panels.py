@@ -274,6 +274,7 @@ class OrbitalControlPanel(QWidget):
         self.data_scope.addItem('all orbitals', 'all')
         self.data_format.currentTextChanged.connect(self._update_export_scope)
         self.data_export_button = QPushButton('Export orbital data…', tab)
+        self.data_export_button.setEnabled(self._viewer.data_export_ready)
         self.data_export_button.clicked.connect(self._request_data_export)
         self.image_format = QComboBox(tab)
         self.image_format.addItems(['png', 'jpeg', 'svg', 'pdf'])
@@ -375,7 +376,6 @@ class OrbitalControlPanel(QWidget):
         self.orbital_group.setVisible(not only_molecule)
         self.data_format.setEnabled(not only_molecule)
         self.data_scope.setEnabled(not only_molecule)
-        self.data_export_button.setEnabled(not only_molecule)
         if not only_molecule:
             self._update_export_scope(self.data_format.currentText())
 
@@ -406,6 +406,7 @@ class OrbitalControlPanel(QWidget):
         self.loading_label.setText(message)
         self.loading_label.setVisible(loading)
         self.orbital_table.setEnabled(not loading)
+        self.data_export_button.setEnabled(self._viewer.data_export_ready)
         self.update_nav_button_states()
 
     def on_gtos_ready(self) -> None:
