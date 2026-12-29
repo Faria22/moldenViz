@@ -352,19 +352,24 @@ class Parser:
         order = self._gto_order()
 
         mo_lines = self._molden_lines[self._mo_ind + 1 :]
-        total_num_mos = sum('Sym=' in line for line in mo_lines)
-        header_size = 4
-        orbital_size = header_size + num_total_gtos
+        # Count partial blocks too, even when the last orbital lacks Sym=.
+        section_end = next((i for i, line in enumerate(mo_lines) if line.startswith('[')), len(mo_lines))
+        while section_end and not mo_lines[section_end - 1]:
+            section_end -= 1
+        labels = ('Sym=', 'Ene=', 'Spin=', 'Occup=')
+        orbital_starts = range(0, section_end, len(labels) + num_total_gtos)
         lines = iter(mo_lines)
 
         mos = []
-        mo_coeffs = np.empty((total_num_mos, num_total_gtos), dtype=float)
+        mo_coeffs = np.empty((len(orbital_starts), num_total_gtos), dtype=float)
 
-        for mo_ind in range(total_num_mos):
-            header_start = mo_ind * orbital_size
-            header = mo_lines[header_start : header_start + header_size]
-            if len(header) < header_size or any(not line or line.startswith(('Sym=', '[')) for line in header[1:]):
-                raise ValueError(f'Truncated [MO] header for orbital {mo_ind + 1}.')
+        for mo_ind, start in enumerate(orbital_starts):
+            for index, label in enumerate(labels, start=start):
+                if index < section_end:
+                    match mo_lines[index].split():
+                        case [key, _] if key == label:
+                            continue
+                raise ValueError(f'Truncated [MO] header for orbital {mo_ind + 1}: expected {label}.')
 
             _, sym = next(lines).split()
 
