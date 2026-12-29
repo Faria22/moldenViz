@@ -203,6 +203,11 @@ class OrbitalViewer(QWidget, _PlotterRendering):
         return self._gtos_ready and (self._grid_mode != 'adaptive' or self._adaptive_ready)
 
     @property
+    def data_export_ready(self) -> bool:
+        """Whether the structured grid is ready, even during adaptive refinement."""
+        return self._gtos_ready and not self._only_molecule
+
+    @property
     def axes_visible(self) -> bool:
         """Whether the orientation axes are visible."""
         return bool(self._config.show_axes)
@@ -713,6 +718,8 @@ class OrbitalViewer(QWidget, _PlotterRendering):
             raise ValueError(f'Unsupported orbital export scope: {scope}')
         if file_format == 'cube' and scope == 'all':
             raise ValueError('Cube format only supports one orbital.')
+        if not self.data_export_ready:
+            raise RuntimeError('Orbital data export requires a ready structured grid.')
         index = self._current_orbital_index
         if scope == 'current' and index < 0:
             raise ValueError('No orbital is currently selected.')

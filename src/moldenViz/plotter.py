@@ -224,7 +224,13 @@ class Plotter(QMainWindow):
 
         export_menu = self.menuBar().addMenu('Export')
         data_action = QAction('Orbital data…', self)
-        data_action.setEnabled(not only_molecule)
+
+        def update_data_action() -> None:
+            data_action.setEnabled(self.viewer.data_export_ready)
+
+        update_data_action()
+        self.viewer.loading_changed.connect(update_data_action)
+        self.viewer.input_ready.connect(update_data_action)
         data_action.triggered.connect(
             lambda: self._handle_export_request(
                 'data',
