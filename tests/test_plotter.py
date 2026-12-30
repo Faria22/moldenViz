@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 from PySide6.QtCore import QEvent
 from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QCheckBox, QWidget
+from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QCheckBox, QPushButton, QWidget
 
 import moldenViz.qt.viewer as qt_module
 from moldenViz.models import MolecularOrbital
@@ -267,6 +267,42 @@ def test_switching_to_adaptive_grid_loads_coarse_point_counts() -> None:
     viewer.close()
 
 
+def test_applied_grid_counts_survive_settings_reload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr('moldenViz._config_module.CUSTOM_CONFIG_PATH', tmp_path / 'config.toml')
+    viewer = OrbitalViewer()
+    viewer.tabulator = Mock()
+    monkeypatch.setattr(viewer, '_update_mesh', Mock())
+    controls = viewer.controls
+    apply_grid = next(button for button in controls.grid_tab.findChildren(QPushButton) if button.text() == 'Apply grid')
+
+    controls.grid_type.setCurrentText('spherical')
+    controls.radius_points.setValue(3)
+    controls.theta_points.setValue(4)
+    controls.phi_points.setValue(5)
+    apply_grid.click()
+    for mode, counts in [('cartesian', (6, 7, 8)), ('adaptive', (9, 10, 11))]:
+        controls.grid_type.setCurrentText(mode)
+        for axis, count in zip('xyz', counts, strict=True):
+            controls.cartesian_fields[axis][2].setValue(count)
+        if mode == 'adaptive':
+            controls.adaptive_scale.setText('(2, 3, 4)')
+        apply_grid.click()
+    viewer.save_settings()
+    viewer.close()
+
+    reloaded = OrbitalViewer()
+    grid = reloaded.config.grid
+    assert grid.default_type == 'adaptive'
+    spherical = grid.spherical
+    assert (spherical.num_r_points, spherical.num_theta_points, spherical.num_phi_points) == (3, 4, 5)
+    cartesian = grid.cartesian
+    assert (cartesian.num_x_points, cartesian.num_y_points, cartesian.num_z_points) == (6, 7, 8)
+    adaptive = grid.adaptive
+    assert (adaptive.num_x_points, adaptive.num_y_points, adaptive.num_z_points) == (9, 10, 11)
+    assert adaptive.scale == (2.0, 3.0, 4.0)
+    reloaded.close()
+
+
 def test_appearance_control_steps_and_contour_buttons() -> None:
     viewer = OrbitalViewer()
     controls = viewer.controls
@@ -433,7 +469,8 @@ def test_partial_appearance_updates_do_not_require_controls() -> None:
 def test_dashboard_grid_convenience_methods(monkeypatch: pytest.MonkeyPatch) -> None:
     viewer = OrbitalViewer(show_controls=False)
     viewer.tabulator = Mock()
-    update_grid = Mock()
+    monkeypatch.setattr(viewer, '_update_mesh', Mock())
+    update_grid = Mock(wraps=viewer.update_grid)
     x_points = 3
     monkeypatch.setattr(viewer, 'update_grid', update_grid)
 

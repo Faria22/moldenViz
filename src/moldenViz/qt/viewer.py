@@ -419,17 +419,32 @@ class OrbitalViewer(QWidget, _PlotterRendering):
         resolved_mode = grid_type.value if mode is None else mode
         if resolved_mode not in {'spherical', 'cartesian', 'adaptive'}:
             raise ValueError(f'Unknown grid mode: {resolved_mode}')
-        if resolved_mode == 'adaptive' and grid_type != GridType.CARTESIAN:
-            raise ValueError('Adaptive mode requires Cartesian grid axes.')
-        self._grid_mode = resolved_mode
+        if resolved_mode == 'adaptive':
+            if grid_type != GridType.CARTESIAN:
+                raise ValueError('Adaptive mode requires Cartesian grid axes.')
+        elif resolved_mode != grid_type.value:
+            raise ValueError('Grid mode must match the grid axes.')
+
+        counts = tuple(map(len, axes))
+        if resolved_mode == 'adaptive' and min(counts) < _MIN_ADAPTIVE_POINTS:
+            raise ValueError('Adaptive grid point counts must be at least 2.')
+        if min(counts) < 1:
+            raise ValueError('Grid axes must contain at least one point.')
         if adaptive_scale is not None:
             normalize_scale(adaptive_scale)
             self._adaptive_scale = adaptive_scale
-        self._config.config.grid.default_type = resolved_mode
-        if resolved_mode == 'adaptive':
-            adaptive = self._config.config.grid.adaptive
-            adaptive.num_x_points, adaptive.num_y_points, adaptive.num_z_points = map(len, axes)
-            adaptive.scale = self._adaptive_scale
+
+        self._grid_mode = resolved_mode
+        grid = self._config.config.grid
+        grid.default_type = resolved_mode
+        if resolved_mode == 'spherical':
+            spherical = grid.spherical
+            spherical.num_r_points, spherical.num_theta_points, spherical.num_phi_points = counts
+        else:
+            cartesian = grid.adaptive if resolved_mode == 'adaptive' else grid.cartesian
+            cartesian.num_x_points, cartesian.num_y_points, cartesian.num_z_points = counts
+            if resolved_mode == 'adaptive':
+                grid.adaptive.scale = self._adaptive_scale
         self._update_mesh(*axes, grid_type)
 
     def _ensure_grid_update_supported(self) -> None:
@@ -460,10 +475,6 @@ class OrbitalViewer(QWidget, _PlotterRendering):
         self.controls.radius_points.setValue(radial_points)
         self.controls.theta_points.setValue(theta_points)
         self.controls.phi_points.setValue(phi_points)
-        self._config.config.grid.default_type = 'spherical'
-        self._config.config.grid.spherical.num_r_points = radial_points
-        self._config.config.grid.spherical.num_theta_points = theta_points
-        self._config.config.grid.spherical.num_phi_points = phi_points
         self.update_grid(
             (
                 np.linspace(0, radius, radial_points),
@@ -502,10 +513,6 @@ class OrbitalViewer(QWidget, _PlotterRendering):
             minimum.setValue(bounds[0])
             maximum.setValue(bounds[1])
             point_widget.setValue(points)
-        self._config.config.grid.default_type = 'cartesian'
-        self._config.config.grid.cartesian.num_x_points = x_points
-        self._config.config.grid.cartesian.num_y_points = y_points
-        self._config.config.grid.cartesian.num_z_points = z_points
         self.update_grid(
             (
                 np.linspace(*x_range, x_points),
