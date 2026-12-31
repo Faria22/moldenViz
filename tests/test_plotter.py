@@ -425,6 +425,39 @@ def test_deferred_molecule_input_loading() -> None:
     viewer.close()
 
 
+def test_rejected_replacements_preserve_orbital_viewer() -> None:
+    original = qt_module.Tabulator(filename=MOLDEN_PATH)
+    axis = np.linspace(-1, 1, 5)
+    original.cartesian_grid(axis, axis, axis)
+    viewer = OrbitalViewer(tabulator=original)
+    viewer.show_orbital(0)
+    assert isinstance(viewer.interactor, NullInteractor)
+    actors = viewer.interactor.actors.copy()
+    assert actors
+
+    with pytest.raises(ValueError, match='Atoms'):
+        viewer.set_input(content='invalid', only_molecule=True)
+    assert viewer.current_orbital_index == 0
+    assert viewer.interactor.actors == actors
+    assert viewer.data_export_ready
+
+    replacement = qt_module.Tabulator(filename=MOLDEN_PATH)
+    replacement.cartesian_grid(axis, axis, axis, tabulate_gtos=False)
+    with pytest.raises(ValueError, match='tabulated GTOs'):
+        viewer.set_input(tabulator=replacement)
+    assert viewer.tabulator is original
+    assert viewer.current_orbital_index == 0
+    assert viewer.interactor.actors == actors
+    viewer.controls.next_button.click()
+    assert viewer.current_orbital_index == 1
+
+    viewer.set_input(tabulator=replacement, only_molecule=True)
+    assert viewer.tabulator is replacement
+    assert viewer.current_orbital_index == -1
+    assert not viewer.controls.tabs.isTabVisible(0)
+    viewer.close()
+
+
 def test_orbital_input_tabulation_and_selection() -> None:
     viewer = OrbitalViewer(
         filename=MOLDEN_PATH,
