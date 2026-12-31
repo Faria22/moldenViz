@@ -300,34 +300,30 @@ class OrbitalViewer(QWidget, _PlotterRendering):
         """Load or replace the Molden input displayed by this widget."""
         if self._closed:
             raise RuntimeError('Cannot load input into a closed OrbitalViewer.')
+        molecule_only = self._only_molecule if only_molecule is None else only_molecule
         if tabulator is not None:
             if filename is not None or content is not None:
                 raise ValueError('filename and content must not be provided with tabulator.')
-        else:
-            _validate_molden_input(filename, content)
-        self._cancel_gto_future()
-        self._clear_scene()
-        self._invalidate_adaptive_grid()
-        self._current_orbital_index = -1
-        if only_molecule is not None:
-            self._only_molecule = only_molecule
-
-        if tabulator is not None:
             if not hasattr(tabulator, 'grid'):
                 raise ValueError('Tabulator does not have grid attribute.')
             if tabulator.grid_type == GridType.UNKNOWN:
                 raise ValueError('The viewer only supports spherical and cartesian grids.')
-            if not tabulator.has_gtos and not self._only_molecule:
+            if not tabulator.has_gtos and not molecule_only:
                 raise ValueError('Tabulator does not have tabulated GTOs.')
-            self.tabulator = tabulator
-            self._grid_mode = tabulator.grid_type.value
+            candidate = tabulator
+            grid_mode = tabulator.grid_type.value
         else:
-            self.tabulator = Tabulator(
-                filename=filename,
-                content=content,
-                only_molecule=self._only_molecule,
-            )
-            self._grid_mode = self._config.grid.default_type
+            _validate_molden_input(filename, content)
+            candidate = Tabulator(filename=filename, content=content, only_molecule=molecule_only)
+            grid_mode = self._config.grid.default_type
+
+        self._cancel_gto_future()
+        self._clear_scene()
+        self._invalidate_adaptive_grid()
+        self._current_orbital_index = -1
+        self._only_molecule = molecule_only
+        self.tabulator = candidate
+        self._grid_mode = grid_mode
         self._adaptive_scale = self._config.grid.adaptive.scale
 
         self._gtos_ready = self._only_molecule or self.tabulator.has_gtos
