@@ -189,6 +189,12 @@ viewer:
        config={'background_color': '#202124', 'mo': {'opacity': 0.8}},
    )
 
+Pass ``config=viewer.config`` to another ``OrbitalViewer`` to copy the current
+settings, including edits made since construction. Each viewer has its own
+copy. Assignments to model fields such as ``viewer.config.mo.opacity`` are
+validated immediately. Use ``viewer.update_appearance()`` to update the
+rendered scene as well.
+
 The visualization-specific ``AtomType`` model is available from the package
 root when you need to describe atom display properties:
 

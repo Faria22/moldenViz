@@ -53,7 +53,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger('moldenViz.qt')
 
-_CUSTOM_COLOR_COUNT = 2
 _MIN_ADAPTIVE_POINTS = 2
 
 
@@ -76,17 +75,6 @@ def _load_qt_interactor() -> type[QtInteractor]:
             'Use moldenViz.testing.without_rendering() for UI smoke tests.',
         )
     return import_module('pyvistaqt').QtInteractor
-
-
-def _has_colormap(name: str) -> bool:
-    """Return whether Matplotlib provides a named colormap.
-
-    Returns
-    -------
-    bool
-        Whether ``name`` identifies an available colormap.
-    """
-    return name in import_module('matplotlib').colormaps
 
 
 class OrbitalViewer(QWidget, _PlotterRendering):
@@ -136,13 +124,7 @@ class OrbitalViewer(QWidget, _PlotterRendering):
             raise RuntimeError('OrbitalViewer requires an existing QApplication.')
         super().__init__(parent)
         config_class = import_module('moldenViz._config_module').Config
-        if isinstance(config, config_class):
-            current_config = cast(Any, config)
-            self._config = config_class(
-                current_config._pydantic_config.model_dump(by_alias=True),  # ruff:ignore[private-member-access]
-            )
-        else:
-            self._config = config_class(config)
+        self._config: Config = config_class(config)
 
         self._on_screen = True
         self._closed = False
@@ -432,11 +414,12 @@ class OrbitalViewer(QWidget, _PlotterRendering):
 
         self._grid_mode = resolved_mode
         grid = self._config.config.grid
-        grid.default_type = resolved_mode
         if resolved_mode == 'spherical':
+            grid.default_type = 'spherical'
             spherical = grid.spherical
             spherical.num_r_points, spherical.num_theta_points, spherical.num_phi_points = counts
         else:
+            grid.default_type = 'adaptive' if resolved_mode == 'adaptive' else 'cartesian'
             cartesian = grid.adaptive if resolved_mode == 'adaptive' else grid.cartesian
             cartesian.num_x_points, cartesian.num_y_points, cartesian.num_z_points = counts
             if resolved_mode == 'adaptive':
@@ -586,31 +569,40 @@ class OrbitalViewer(QWidget, _PlotterRendering):
         background_color: str,
     ) -> None:
         """Apply validated appearance settings to this viewer instance."""
-        self._validate_appearance(
-            contour=contour,
-            mo_opacity=mo_opacity,
-            color_scheme=color_scheme,
-            custom_colors=custom_colors,
-            molecule_opacity=molecule_opacity,
-            bond_max_length=bond_max_length,
-            bond_radius=bond_radius,
-            bond_color_type=bond_color_type,
-            bond_color=bond_color,
-            background_color=background_color,
-        )
+        if color_scheme == 'custom' and custom_colors is None:
+            raise ValueError('custom_colors must contain exactly two valid colors.')
+        if not 0 <= mo_opacity <= 1 or not 0 <= molecule_opacity <= 1:
+            raise ValueError('opacity values must be between 0 and 1.')
+
+        # Validate the whole update before changing any live settings.
+        settings = self._config.config
+        if bond_color_type == 'split' and not _is_color_like(bond_color):
+            # Ignore invalid text in the hidden uniform-color field.
+            bond_color = settings.molecule.bond.color
+        candidate = settings.model_validate({
+            'mo': {
+                'contour': contour,
+                'opacity': mo_opacity,
+                'color_scheme': 'bwr' if color_scheme == 'custom' else color_scheme,
+                'custom_colors': custom_colors if color_scheme == 'custom' else None,
+            },
+            'molecule': {
+                'opacity': molecule_opacity,
+                'atom': {'show': show_atoms},
+                'bond': {
+                    'show': show_bonds,
+                    'max_length': bond_max_length,
+                    'radius': bond_radius,
+                    'color_type': bond_color_type,
+                    'color': bond_color,
+                },
+            },
+            'background_color': background_color,
+        })
         contour_changed = hasattr(self, '_contour') and contour != self._contour
-        self._config.config.mo.contour = contour
-        self._config.config.mo.opacity = mo_opacity
-        self._config.config.mo.color_scheme = color_scheme if color_scheme != 'custom' else 'bwr'
-        self._config.config.mo.custom_colors = custom_colors if color_scheme == 'custom' else None
-        self._config.config.molecule.opacity = molecule_opacity
-        self._config.config.molecule.atom.show = show_atoms
-        self._config.config.molecule.bond.show = show_bonds
-        self._config.config.molecule.bond.max_length = bond_max_length
-        self._config.config.molecule.bond.radius = bond_radius
-        self._config.config.molecule.bond.color_type = bond_color_type
-        self._config.config.molecule.bond.color = bond_color
-        self._config.config.background_color = background_color
+        settings.mo = candidate.mo
+        settings.molecule = candidate.molecule
+        settings.background_color = candidate.background_color
         self._contour = contour
         self._opacity = mo_opacity
         self._molecule_opacity = molecule_opacity
@@ -668,47 +660,8 @@ class OrbitalViewer(QWidget, _PlotterRendering):
         )
         self.controls.sync_from_viewer()
 
-    @staticmethod
-    def _validate_appearance(
-        *,
-        contour: float,
-        mo_opacity: float,
-        color_scheme: str,
-        custom_colors: list[str] | None,
-        molecule_opacity: float,
-        bond_max_length: float,
-        bond_radius: float,
-        bond_color_type: str,
-        bond_color: str,
-        background_color: str,
-    ) -> None:
-        if contour <= 0:
-            raise ValueError('contour must be greater than zero.')
-        if not 0 <= mo_opacity <= 1 or not 0 <= molecule_opacity <= 1:
-            raise ValueError('opacity values must be between 0 and 1.')
-        if color_scheme == 'custom':
-            valid_custom_colors = (
-                custom_colors is not None
-                and len(custom_colors) == _CUSTOM_COLOR_COUNT
-                and all(map(_is_color_like, custom_colors))
-            )
-            if not valid_custom_colors:
-                raise ValueError('custom_colors must contain exactly two valid colors.')
-        elif not _has_colormap(color_scheme):
-            raise ValueError(f'Unknown color scheme: {color_scheme}')
-        if bond_max_length <= 0 or bond_radius <= 0:
-            raise ValueError('bond dimensions must be greater than zero.')
-        if bond_color_type not in {'uniform', 'split'}:
-            raise ValueError(f'Unknown bond color type: {bond_color_type}')
-        if bond_color_type == 'uniform' and not _is_color_like(bond_color):
-            raise ValueError(f'Invalid bond color: {bond_color}')
-        if not _is_color_like(background_color):
-            raise ValueError(f'Invalid background color: {background_color}')
-
     def set_background_color(self, color: str) -> None:
         """Set this viewer's render background color."""
-        if not _is_color_like(color):
-            raise ValueError(f'Invalid background color: {color}')
         self._config.config.background_color = color
         self.controls.set_background_color(color)
         self.interactor.set_background(color)
