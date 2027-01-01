@@ -398,6 +398,34 @@ def test_export_buttons_warn_without_host_handler(caplog: pytest.LogCaptureFixtu
     viewer.close()
 
 
+def test_viewers_copy_live_settings_and_explicit_atoms(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / 'config.toml'
+    monkeypatch.setattr('moldenViz._config_module.CUSTOM_CONFIG_PATH', path)
+    path.write_text('[Atom.6]\ncolor = "123456"\n')
+    source = OrbitalViewer(config={'mo': {'opacity': 0.6}})
+    source.update_appearance(custom_colors=['red', 'blue'], background_color='black')
+    source.update_appearance(bond_color_type='split', bond_color='purple')
+    source.config.grid.adaptive.scale = (2, 3, 4)
+    path.unlink()
+
+    clone = OrbitalViewer(config=source.config)
+    assert clone.interactor.background == 'black'
+    assert clone.config.mo.opacity == pytest.approx(0.6)
+    assert clone.config.atom_types[6].color == '123456'
+    clone.config.mo.custom_colors[0] = 'green'
+    clone.config.atom_types[6].color = 'abcdef'
+    assert source.config.mo.custom_colors == ['red', 'blue']
+    assert source.config.atom_types[6].color == '123456'
+    clone.save_settings()
+    reloaded = OrbitalViewer()
+    assert reloaded.config.mo.custom_colors == ['green', 'blue']
+    assert reloaded.config.molecule.bond.color == 'purple'
+    assert reloaded.config.grid.adaptive.scale == (2, 3, 4)
+    assert reloaded.config.atom_types[6].color == '123456'
+    for viewer in (source, clone, reloaded):
+        viewer.close()
+
+
 def test_viewers_have_isolated_configuration() -> None:
     first = OrbitalViewer(config={'background_color': '#112233'})
     second = OrbitalViewer(config={'background_color': '#abcdef'})
@@ -496,6 +524,12 @@ def test_partial_appearance_updates_do_not_require_controls() -> None:
     assert viewer.controls.contour.value() == pytest.approx(contour)
     with pytest.raises(ValueError, match='between 0 and 1'):
         viewer.update_appearance(mo_opacity=2.0)
+    with pytest.raises(ValueError, match='background_color'):
+        viewer.update_appearance(contour=0.5, background_color='invalid')
+    assert viewer.config.mo.contour == pytest.approx(contour)
+    with pytest.raises(ValueError, match='contour'):
+        viewer.config.mo.contour = -1
+    assert viewer.config.mo.contour == pytest.approx(contour)
     viewer.close()
 
 

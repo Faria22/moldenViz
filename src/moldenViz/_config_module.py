@@ -1,10 +1,8 @@
 # type: ignore[reportArgumentType]
 import json
-from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import matplotlib.colors as mcolors
 import toml
@@ -12,6 +10,9 @@ from matplotlib import colormaps
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ._adaptive_grid import AdaptiveScale, normalize_scale
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 # Global config directory paths
 DEFAULT_CONFIGS_DIR = Path(__file__).parent / 'default_configs'
@@ -27,7 +28,13 @@ default_configs_dir = DEFAULT_CONFIGS_DIR
 custom_configs_dir = CUSTOM_CONFIGS_DIR
 
 
-class AtomType(BaseModel):
+class _SettingsModel(BaseModel):
+    """Validate edits as well as initial settings."""
+
+    model_config = ConfigDict(validate_assignment=True)
+
+
+class AtomType(_SettingsModel):
     """Validated visualization properties for an atomic element."""
 
     name: str = Field(..., min_length=1, max_length=3, description='Atom symbol')
@@ -36,7 +43,7 @@ class AtomType(BaseModel):
     max_num_bonds: int = Field(..., ge=0, description='Maximum number of bonds')
 
 
-class SphericalGridConfig(BaseModel):
+class SphericalGridConfig(_SettingsModel):
     """Configuration for spherical grid parameters."""
 
     num_r_points: int = Field(100, gt=0, description='Number of radial points')
@@ -44,7 +51,7 @@ class SphericalGridConfig(BaseModel):
     num_phi_points: int = Field(120, gt=0, description='Number of phi points')
 
 
-class CartesianGridConfig(BaseModel):
+class CartesianGridConfig(_SettingsModel):
     """Configuration for cartesian grid parameters."""
 
     num_x_points: int = Field(100, gt=0, description='Number of x points')
@@ -52,7 +59,7 @@ class CartesianGridConfig(BaseModel):
     num_z_points: int = Field(100, gt=0, description='Number of z points')
 
 
-class AdaptiveGridConfig(BaseModel):
+class AdaptiveGridConfig(_SettingsModel):
     """Configuration for cell-local adaptive Cartesian grids."""
 
     num_x_points: int = Field(20, ge=2, description='Number of coarse x points')
@@ -76,7 +83,7 @@ class AdaptiveGridConfig(BaseModel):
         return normalized
 
 
-class GridConfig(BaseModel):
+class GridConfig(_SettingsModel):
     """Configuration for grid generation."""
 
     min_radius: int = Field(5, gt=0, description='Minimum radius')
@@ -87,7 +94,7 @@ class GridConfig(BaseModel):
     adaptive: AdaptiveGridConfig = Field(default_factory=AdaptiveGridConfig)
 
 
-class MOConfig(BaseModel):
+class MOConfig(_SettingsModel):
     """Configuration for molecular orbital visualization."""
 
     contour: float = Field(0.1, gt=0, description='Contour value')
@@ -156,13 +163,13 @@ class MOConfig(BaseModel):
         return v
 
 
-class AtomDisplayConfig(BaseModel):
+class AtomDisplayConfig(_SettingsModel):
     """Configuration for atom display."""
 
     show: bool = Field(default=True, description='Whether to show atoms')
 
 
-class BondConfig(BaseModel):
+class BondConfig(_SettingsModel):
     """Configuration for bond display."""
 
     show: bool = Field(default=True, description='Whether to show bonds')
@@ -186,7 +193,7 @@ class BondConfig(BaseModel):
         raise ValueError(f'Color must be a valid matplotlib color. Got: {v}')
 
 
-class MoleculeConfig(BaseModel):
+class MoleculeConfig(_SettingsModel):
     """Configuration for molecule display."""
 
     opacity: float = Field(1.0, ge=0, le=1, description='Molecule opacity (0-1)')
@@ -194,7 +201,7 @@ class MoleculeConfig(BaseModel):
     bond: BondConfig = Field(default_factory=BondConfig)
 
 
-class MainConfig(BaseModel):
+class MainConfig(_SettingsModel):
     """Main configuration model for moldenViz."""
 
     model_config = ConfigDict(populate_by_name=True)
@@ -234,11 +241,15 @@ class MainConfig(BaseModel):
 class Config:
     """Configuration class to manage default and custom configurations."""
 
-    def __init__(self, overrides: MainConfig | Mapping[str, Any] | None = None) -> None:
+    def __init__(self, overrides: 'Config | MainConfig | Mapping[str, Any] | None' = None) -> None:
+        if isinstance(overrides, Config):
+            self.config = overrides.config.model_copy(deep=True)
+            self._atom_overrides = deepcopy(overrides._atom_overrides)  # ruff:ignore[private-member-access]
+            self.atom_types = deepcopy(overrides.atom_types)
+            return
+
         default_config = self._load_default_config()
         custom_config = self._load_custom_config()
-
-        self._atom_overrides = custom_config.pop('Atom', {})
 
         # Validate and merge configuration using pydantic
         merged_config_dict = self._recursive_merge(default_config, custom_config)
@@ -250,52 +261,13 @@ class Config:
                 override_dict['MO'] = override_dict.pop('mo')
             merged_config_dict = self._recursive_merge(merged_config_dict, override_dict)
 
-        # Validate the merged configuration with pydantic
+        self._atom_overrides = merged_config_dict.pop('Atom', {})
         try:
-            self._pydantic_config = MainConfig(**merged_config_dict)
+            self.config = MainConfig(**merged_config_dict)
         except Exception as e:
             raise ValueError(f'Invalid configuration: {e}') from e
 
-        # Convert to SimpleNamespace for backward compatibility
-        self.config = self._dict_to_namedspace(self._pydantic_config.model_dump())
-
         self.atom_types = self._load_atom_types(self._atom_overrides)
-
-    @staticmethod
-    def _dict_to_namedspace(d: dict) -> SimpleNamespace:
-        """Convert a dictionary to a SimpleNamespace for attribute-style access.
-
-        Parameters
-        ----------
-        d : dict
-            The dictionary to convert.
-
-        Returns
-        -------
-        SimpleNamespace
-            A SimpleNamespace object with attributes corresponding to the dictionary keys.
-        """
-        return SimpleNamespace(
-            **{k: Config._dict_to_namedspace(v) if isinstance(v, dict) else v for k, v in d.items()},
-        )
-
-    @staticmethod
-    def _merge_configs(default_config: dict, custom_config: dict) -> SimpleNamespace:
-        """Merge multiple configuration dictionaries into a single SimpleNamespace.
-
-        Parameters
-        ----------
-        default_config : dict
-            The default configuration dictionary.
-        custom_config : dict
-            The custom configuration dictionary to merge with defaults.
-
-        Returns
-        -------
-        SimpleNamespace
-            A SimpleNamespace object with attributes corresponding to the merged configuration items.
-        """
-        return Config._dict_to_namedspace(Config._recursive_merge(default_config, custom_config))
 
     @staticmethod
     def _recursive_merge(default: dict, custom: dict) -> dict:
@@ -388,7 +360,7 @@ class Config:
 
             # Update the atom type with custom properties
             current_atom = atom_types[atomic_number]
-            updated_data = current_atom.dict()
+            updated_data = current_atom.model_dump()
 
             for prop, value in atom_properties.items():
                 if prop in updated_data:
@@ -445,62 +417,9 @@ class Config:
         This method writes the current configuration values to ~/.config/moldenViz/config.toml,
         preserving the TOML structure.
         """
-        # Build the configuration dict from the current values
-        config_dict = {
-            'smooth_shading': self.config.smooth_shading,
-            'background_color': self.config.background_color,
-            'show_axes': self.config.show_axes,
-            'grid': {
-                'min_radius': self.config.grid.min_radius,
-                'max_radius_multiplier': self.config.grid.max_radius_multiplier,
-                'default_type': self.config.grid.default_type,
-                'spherical': {
-                    'num_r_points': self.config.grid.spherical.num_r_points,
-                    'num_theta_points': self.config.grid.spherical.num_theta_points,
-                    'num_phi_points': self.config.grid.spherical.num_phi_points,
-                },
-                'cartesian': {
-                    'num_x_points': self.config.grid.cartesian.num_x_points,
-                    'num_y_points': self.config.grid.cartesian.num_y_points,
-                    'num_z_points': self.config.grid.cartesian.num_z_points,
-                },
-                'adaptive': {
-                    'num_x_points': self.config.grid.adaptive.num_x_points,
-                    'num_y_points': self.config.grid.adaptive.num_y_points,
-                    'num_z_points': self.config.grid.adaptive.num_z_points,
-                    'scale': (
-                        list(self.config.grid.adaptive.scale)
-                        if isinstance(self.config.grid.adaptive.scale, tuple)
-                        else self.config.grid.adaptive.scale
-                    ),
-                },
-            },
-            'MO': {
-                'contour': self.config.mo.contour,
-                'opacity': self.config.mo.opacity,
-                'color_scheme': self.config.mo.color_scheme,
-            },
-            'molecule': {
-                'opacity': self.config.molecule.opacity,
-                'atom': {
-                    'show': self.config.molecule.atom.show,
-                },
-                'bond': {
-                    'show': self.config.molecule.bond.show,
-                    'max_length': self.config.molecule.bond.max_length,
-                    'color_type': self.config.molecule.bond.color_type,
-                    'color': self.config.molecule.bond.color,
-                    'radius': self.config.molecule.bond.radius,
-                },
-            },
-        }
-
+        config_dict = self.config.model_dump(mode='json', by_alias=True, exclude_none=True)
         if self._atom_overrides:
             config_dict['Atom'] = self._atom_overrides
-
-        # Add custom_colors if set
-        if self.config.mo.custom_colors is not None:
-            config_dict['MO']['custom_colors'] = self.config.mo.custom_colors
 
         # Create the user directory only when an explicit save needs it.
         CUSTOM_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
